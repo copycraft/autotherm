@@ -40,7 +40,7 @@ const INFO_TEMPLATES: Partial<Record<PageKey, typeof SolutionPage>> = {
  * Universal localized subpage router.
  * Every slug is resolved against the page registry (routes.ts) and rendered
  * with the matching template. Blog pages are excluded from prerendering so
- * fresh posts from D1 appear immediately; everything else is fully static.
+ * fresh posts from the database appear immediately; everything else is fully static.
  */
 
 export const dynamicParams = true;
@@ -49,7 +49,7 @@ export function generateStaticParams(): { lang: string; slug: string }[] {
   const params: { lang: string; slug: string }[] = [];
   for (const lang of LANGS) {
     for (const slug of slugsFor(lang)) {
-      // Blog renders at request time (live D1 content).
+      // Blog renders at request time (live database content).
       if (slug === ROUTES.blog[lang]) continue;
       params.push({ lang, slug });
     }

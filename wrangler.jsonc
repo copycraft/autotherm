@@ -1,3 +1,6 @@
+// NOT USED FOR DEPLOYS ANY MORE. The sites run on Threedify (see README.md).
+// Kept only until the four old Workers are deleted: scripts/import-d1.mjs reads
+// the old database through it. Do not run `wrangler deploy`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "main": ".open-next/worker.js",

@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePublicPathname } from "@/app/lib/use-public-pathname";
 import Header, { type LangEntry, type NavEntry } from "@/app/components/site/Header";
 import { LANGS, type Lang } from "@/app/lib/constants";
 import {
@@ -25,7 +25,7 @@ export default function PharmaHeader({
   // On the pharma domain the address bar shows the public paths
   // ("/megoldasok", "/en/solutions"), so the active item is a plain comparison
   // and the flags lead to the same page in the other language.
-  const pathname = usePathname() ?? "/";
+  const pathname = usePublicPathname();
   const current = parsePharmaPath(pathname).page ?? "home";
   const dict = getPharmaDict(lang);
 

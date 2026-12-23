@@ -1,12 +1,13 @@
 import "server-only";
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import fs from "node:fs";
+import path from "node:path";
+import type Database from "better-sqlite3";
 
 /**
  * Data access layer.
  *
- * Production: Cloudflare D1 (binding: `DB` in wrangler.jsonc).
- * Local development / build: better-sqlite3 file at data/autotherm.db,
- * loaded via dynamic import so the module never reaches a Worker bundle.
+ * SQLite (better-sqlite3) in autotherm.db inside DATA_DIR. On Threedify that
+ * is /data, a Docker volume that survives redeploys; locally it is ./data.
  *
  * Every public function is defensive: a database outage must never take
  * down a high-traffic product page, so all calls are wrapped in try/catch
@@ -55,35 +56,6 @@ export interface BlogPostInput {
   published?: number;
 }
 
-/* ------------------------------- D1 detection ------------------------------- */
-
-type D1Like = {
-  prepare: (sql: string) => {
-    bind: (...args: unknown[]) => {
-      all: <T>() => Promise<{ results: T[] }>;
-      first: <T>() => Promise<T | null>;
-      run: () => Promise<{ meta: { last_row_id: number } }>;
-    };
-    all: <T>() => Promise<{ results: T[] }>;
-    first: <T>() => Promise<T | null>;
-    run: () => Promise<{ meta: { last_row_id: number } }>;
-  };
-};
-
-let d1Instance: D1Like | null | undefined = undefined;
-
-function getD1(): D1Like | null {
-  if (d1Instance !== undefined) return d1Instance;
-  try {
-    const ctx = getCloudflareContext();
-    const db = (ctx.env as Record<string, unknown>).DB as D1Like | undefined;
-    d1Instance = db && typeof db.prepare === "function" ? db : null;
-  } catch {
-    d1Instance = null;
-  }
-  return d1Instance;
-}
-
 /* ---------------------------------- Cache ---------------------------------- */
 
 const cache = new Map<string, { value: unknown; expires: number }>();
@@ -109,7 +81,7 @@ function cacheDelete(pattern: string): void {
   }
 }
 
-/* --------------------------- Local SQLite fallback --------------------------- */
+/* ----------------------------------- SQLite ---------------------------------- */
 
 const BOOTSTRAP_SQL = `
 CREATE TABLE IF NOT EXISTS submissions (
@@ -160,22 +132,20 @@ CREATE TABLE IF NOT EXISTS leads (
 CREATE INDEX IF NOT EXISTS idx_leads_created ON leads (created_at);
 `;
 
-// Deliberately typed loosely: better-sqlite3 is only present in local dev.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let sqliteDb: any = null;
+let sqliteDb: Database.Database | null = null;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function getSqlite(): Promise<any> {
+async function getSqlite(): Promise<Database.Database> {
   if (sqliteDb) return sqliteDb;
-  const [{ default: Database }, path] = await Promise.all([
-    import("better-sqlite3"),
-    import("node:path"),
-  ]);
-  const dbPath = path.join(process.cwd(), "data", "autotherm.db");
-  sqliteDb = new Database(dbPath);
-  sqliteDb.pragma("journal_mode = WAL");
-  sqliteDb.exec(BOOTSTRAP_SQL);
-  return sqliteDb;
+  const { default: Sqlite } = await import("better-sqlite3");
+  // Another request may have opened it during the import.
+  if (sqliteDb) return sqliteDb;
+  const dir = process.env.DATA_DIR || path.join(/* turbopackIgnore: true */ process.cwd(), "data");
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new Sqlite(path.join(dir, "autotherm.db"));
+  db.pragma("journal_mode = WAL");
+  db.exec(BOOTSTRAP_SQL);
+  sqliteDb = db;
+  return db;
 }
 
 /* -------------------------------- Submissions -------------------------------- */
@@ -199,11 +169,6 @@ export async function insertSubmission(input: {
     input.lang ?? null,
   ];
   try {
-    const d1 = getD1();
-    if (d1) {
-      await d1.prepare(sql).bind(...args).run();
-      return true;
-    }
     const db = await getSqlite();
     db.prepare(sql).run(...args);
     return true;
@@ -216,11 +181,6 @@ export async function insertSubmission(input: {
 export async function getAllSubmissions(): Promise<Submission[]> {
   const sql = "SELECT * FROM submissions ORDER BY id DESC";
   try {
-    const d1 = getD1();
-    if (d1) {
-      const { results } = await d1.prepare(sql).all<Submission>();
-      return results ?? [];
-    }
     const db = await getSqlite();
     return db.prepare(sql).all() as Submission[];
   } catch (err) {
@@ -261,11 +221,6 @@ export async function insertLead(input: LeadInput): Promise<boolean> {
   const sql = `INSERT INTO leads (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
   const args = cols.map((c) => input[c]);
   try {
-    const d1 = getD1();
-    if (d1) {
-      await d1.prepare(sql).bind(...args).run();
-      return true;
-    }
     const db = await getSqlite();
     db.prepare(sql).run(...args);
     return true;
@@ -280,11 +235,6 @@ export async function getRecentLeads(days = 90): Promise<LeadRow[]> {
   const sql = `SELECT * FROM leads WHERE created_at >= datetime('now', '+1 hour', ?) ORDER BY id DESC LIMIT 2000`;
   const arg = `-${Math.max(1, Math.floor(days))} days`;
   try {
-    const d1 = getD1();
-    if (d1) {
-      const { results } = await d1.prepare(sql).bind(arg).all<LeadRow>();
-      return results ?? [];
-    }
     const db = await getSqlite();
     return db.prepare(sql).all(arg) as LeadRow[];
   } catch (err) {
@@ -316,20 +266,11 @@ export async function getSettings(keys: string[]): Promise<Map<string, string>> 
   const sql = `SELECT key, value FROM settings WHERE key IN (${placeholders})`;
 
   try {
-    const d1 = getD1();
-    if (d1) {
-      const { results } = await d1.prepare(sql).bind(...uncached).all<{ key: string; value: string }>();
-      for (const row of results ?? []) {
-        result.set(row.key, row.value);
-        cacheSet(`setting:${row.key}`, row.value);
-      }
-    } else {
-      const db = await getSqlite();
-      const rows = db.prepare(sql).all(...uncached) as { key: string; value: string }[];
-      for (const row of rows) {
-        result.set(row.key, row.value);
-        cacheSet(`setting:${row.key}`, row.value);
-      }
+    const db = await getSqlite();
+    const rows = db.prepare(sql).all(...uncached) as { key: string; value: string }[];
+    for (const row of rows) {
+      result.set(row.key, row.value);
+      cacheSet(`setting:${row.key}`, row.value);
     }
   } catch (err) {
     console.error("[db] getSettings failed:", err);
@@ -354,19 +295,6 @@ export async function getStats(): Promise<SiteStats> {
   if (cached) return cached;
 
   try {
-    const d1 = getD1();
-    if (d1) {
-      const { results } = await d1.prepare(`SELECT key, value FROM settings WHERE key IN (${STAT_KEYS.map(() => "?").join(",")})`).bind(...STAT_KEYS).all<{ key: string; value: string }>();
-      const map = new Map((results ?? []).map((r) => [r.key, r.value]));
-      const stats = {
-        foundedYear: Number(map.get("stat_foundedYear")) || defaults.foundedYear,
-        customers: Number(map.get("stat_customers")) || defaults.customers,
-        annualConversions: Number(map.get("stat_annualConversions")) || defaults.annualConversions,
-        employees: Number(map.get("stat_employees")) || defaults.employees,
-      };
-      cacheSet("stats", stats);
-      return stats;
-    }
     const fromEnv = {
       foundedYear: process.env.STAT_FOUNDED_YEAR,
       customers: process.env.STAT_CUSTOMERS,
@@ -402,13 +330,6 @@ export async function getSetting(key: string): Promise<string | null> {
   if (cached !== undefined) return cached;
   const sql = "SELECT value FROM settings WHERE key = ?";
   try {
-    const d1 = getD1();
-    if (d1) {
-      const row = await d1.prepare(sql).bind(key).first<{ value: string }>();
-      const value = row?.value ?? null;
-      if (value !== null) cacheSet(`setting:${key}`, value);
-      return value;
-    }
     const db = await getSqlite();
     const row = db.prepare(sql).get(key) as { value: string } | undefined;
     const value = row?.value ?? null;
@@ -424,13 +345,8 @@ export async function setSetting(key: string, value: string): Promise<boolean> {
   const sql =
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
   try {
-    const d1 = getD1();
-    if (d1) {
-      await d1.prepare(sql).bind(key, value).run();
-    } else {
-      const db = await getSqlite();
-      db.prepare(sql).run(key, value);
-    }
+    const db = await getSqlite();
+    db.prepare(sql).run(key, value);
     cacheSet(`setting:${key}`, value);
     if (key.startsWith("stat_")) cacheDelete("stats");
     return true;
@@ -463,11 +379,6 @@ export async function createPost(input: BlogPostInput): Promise<number | null> {
     return input[f] ?? "";
   });
   try {
-    const d1 = getD1();
-    if (d1) {
-      const res = await d1.prepare(sql).bind(...args).run();
-      return res.meta?.last_row_id ?? null;
-    }
     const db = await getSqlite();
     const res = db.prepare(sql).run(...args);
     return Number(res.lastInsertRowid);
@@ -494,11 +405,6 @@ export async function updatePost(
   const sql = `UPDATE posts SET ${sets.join(", ")} WHERE id = ?`;
   args.push(id);
   try {
-    const d1 = getD1();
-    if (d1) {
-      await d1.prepare(sql).bind(...args).run();
-      return true;
-    }
     const db = await getSqlite();
     db.prepare(sql).run(...args);
     return true;
@@ -511,11 +417,6 @@ export async function updatePost(
 export async function deletePost(id: number): Promise<boolean> {
   const sql = "DELETE FROM posts WHERE id = ?";
   try {
-    const d1 = getD1();
-    if (d1) {
-      await d1.prepare(sql).bind(id).run();
-      return true;
-    }
     const db = await getSqlite();
     db.prepare(sql).run(id);
     return true;
@@ -528,11 +429,6 @@ export async function deletePost(id: number): Promise<boolean> {
 export async function getAllPosts(): Promise<BlogPost[]> {
   const sql = "SELECT * FROM posts ORDER BY id DESC";
   try {
-    const d1 = getD1();
-    if (d1) {
-      const { results } = await d1.prepare(sql).all<BlogPost>();
-      return results ?? [];
-    }
     const db = await getSqlite();
     return db.prepare(sql).all() as BlogPost[];
   } catch (err) {
@@ -544,15 +440,50 @@ export async function getAllPosts(): Promise<BlogPost[]> {
 export async function getPublishedPosts(): Promise<BlogPost[]> {
   const sql = "SELECT * FROM posts WHERE published = 1 ORDER BY id DESC";
   try {
-    const d1 = getD1();
-    if (d1) {
-      const { results } = await d1.prepare(sql).all<BlogPost>();
-      return results ?? [];
-    }
     const db = await getSqlite();
     return db.prepare(sql).all() as BlogPost[];
   } catch (err) {
     console.error("[db] getPublishedPosts failed:", err);
     return [];
   }
+}
+
+/* -------------------------------- D1 import --------------------------------- */
+
+const IMPORT_COLUMNS = {
+  settings: ["key", "value"],
+  posts: ["id", ...POST_FIELDS, "created_at", "updated_at"],
+  leads: [
+    "id", "created_at", "form_type", "lang", "source", "medium", "campaign", "term",
+    "content", "click_id", "landing", "first_source", "first_medium", "first_campaign",
+  ],
+  submissions: ["id", "name", "email", "phone", "message", "page", "lang", "created_at"],
+} as const;
+
+export type ImportTable = keyof typeof IMPORT_COLUMNS;
+
+/**
+ * One-off copy of the old Cloudflare D1 rows (scripts/import-d1.mjs), all or
+ * nothing. Settings and posts overwrite the row with the same key; leads and
+ * submissions never replace one this server already recorded.
+ */
+export async function importRows(
+  data: Partial<Record<ImportTable, Record<string, unknown>[]>>,
+): Promise<Record<ImportTable, number>> {
+  const db = await getSqlite();
+  const counts = { settings: 0, posts: 0, leads: 0, submissions: 0 };
+  db.transaction(() => {
+    for (const table of Object.keys(IMPORT_COLUMNS) as ImportTable[]) {
+      const cols = IMPORT_COLUMNS[table];
+      const verb = table === "settings" || table === "posts" ? "REPLACE" : "IGNORE";
+      const stmt = db.prepare(
+        `INSERT OR ${verb} INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+      );
+      for (const row of data[table] ?? []) {
+        counts[table] += stmt.run(...cols.map((c) => row[c] ?? null)).changes;
+      }
+    }
+  })();
+  cache.clear();
+  return counts;
 }

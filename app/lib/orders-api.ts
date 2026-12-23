@@ -10,9 +10,8 @@ import "server-only";
  *   ORDERS_API_URL  full endpoint, e.g. https://api.example.com/v1/orders
  *   ORDERS_API_KEY  optional, sent as `Authorization: Bearer <key>`
  *
- * Local dev: put them in .dev.vars. Production:
- *   npx wrangler secret put ORDERS_API_URL
- *   npx wrangler secret put ORDERS_API_KEY
+ * Local dev: put them in .env.local. Production: the app's Environment
+ * Variables tab in Threedify.
  *
  * Request body (adjust the mapping in `sendOrder` to the real API):
  *   { "source": "autotherm.hu", "type": "enquiry", "createdAt": ISO-8601,

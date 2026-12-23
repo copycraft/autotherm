@@ -10,7 +10,7 @@ import { keyForSlug, pathFor } from "@/app/lib/routes";
 import { absoluteUrl, buildPageMetadata, getSeoEntry } from "@/app/lib/seo";
 
 /**
- * Shared implementation of the blog page. The blog needs live D1 content, so
+ * Shared implementation of the blog page. The blog needs live database content, so
  * it cannot share the statically generated `[lang]/[slug]` route: each
  * localized blog slug gets its own `force-dynamic` route folder that calls
  * into this module (mixing request-time data into the on-demand-ISR

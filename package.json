@@ -4,24 +4,17 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "opennextjs-cloudflare build",
-    "start": "next start",
+    "build": "next build --webpack",
+    "start": "next start -H 0.0.0.0",
     "lint": "eslint",
-    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy && opennextjs-cloudflare deploy --env eco && opennextjs-cloudflare deploy --env hearse && opennextjs-cloudflare deploy --env pharma",
-    "deploy:main": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "deploy:eco": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env eco",
-    "deploy:hearse": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env hearse",
-    "deploy:pharma": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env pharma",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
+    "import:d1": "node scripts/import-d1.mjs"
   },
   "dependencies": {
-    "@opennextjs/cloudflare": "^1.20.1",
     "better-sqlite3": "^12.11.1",
     "framer-motion": "^12.42.2",
     "lenis": "^1.3.26",
     "marked": "^18.0.6",
-    "next": "16.2.10",
+    "next": "16.5.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-intersection-observer": "^10.1.0"
@@ -33,10 +26,9 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
-    "typescript": "^5",
-    "wrangler": "^4.110.0"
+    "typescript": "^5"
   },
   "allowScripts": {
     "better-sqlite3@12.11.1": true

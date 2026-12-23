@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
-import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
+import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_SERVER } from "next/constants";
 
 /* ------------------------------ ehutoauto.hu -------------------------------- */
 
@@ -11,17 +11,13 @@ import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
  * clean paths onto that tree - Hungarian unprefixed ("/technologia" →
  * /eco/hu/technologia), the other languages prefixed ("/en/technology" →
  * /eco/en/technology). eco.localhost does the same in dev (browsers resolve
- * *.localhost to this machine). Done here rather than in a proxy so it runs in
- * the Cloudflare routing layer.
+ * *.localhost to this machine). Done here rather than in a proxy so the
+ * pages stay static.
  *
  * `has` host values are matched as anchored regexes against the hostname.
  */
-// ehutoauto.vastagkoppany.workers.dev is the eco Worker (wrangler env "eco"),
-// which previews the eco site online before the ehutoauto.hu DNS moves.
-// halottszallito.vastagkoppany.workers.dev (env "hearse") does the same for
-// halottszallito.hu.
 const ECO_HOST =
-  "(?:(?:www\\.)?ehutoauto\\.hu|ehutoauto\\.hutoautok\\.hu|eco\\.localhost|ehutoauto\\.vastagkoppany\\.workers\\.dev)";
+  "(?:(?:www\\.)?ehutoauto\\.hu|ehutoauto\\.hutoautok\\.hu|eco\\.localhost)";
 const MAIN_HOST = "(?:www\\.)?(?:hutoautok|autotherm)\\.hu";
 const onEco = [{ type: "host" as const, value: ECO_HOST }];
 /** Prefixed eco languages; Hungarian is the default and has no prefix. */
@@ -35,10 +31,8 @@ const ECO_PREFIXED = "en|de|ro";
  * pattern as ehutoauto.hu. Host-matched rewrites map its clean paths onto
  * that tree. hearse.localhost does the same in dev.
  */
-// halottszallito.vastagkoppany.workers.dev is the third Worker (wrangler env
-// "hearse"), which previews the hearse site online before the DNS moves.
 const HEARSE_HOST =
-  "(?:(?:www\\.)?halottszallito\\.hu|halottszallito\\.hutoautok\\.hu|(?:hearse|halottszallito)\\.localhost|halottszallito\\.vastagkoppany\\.workers\\.dev)";
+  "(?:(?:www\\.)?halottszallito\\.hu|halottszallito\\.hutoautok\\.hu|(?:hearse|halottszallito)\\.localhost)";
 const onHearse = [{ type: "host" as const, value: HEARSE_HOST }];
 
 /* ------------------------------ Pharmacontrol ------------------------------- */
@@ -51,7 +45,7 @@ const onHearse = [{ type: "host" as const, value: HEARSE_HOST }];
  * pointed at it.
  */
 const PHARMA_HOST =
-  "(?:(?:www\\.)?pharmacontrol\\.hu|pharmacontrol\\.hutoautok\\.hu|pharmacontrol\\.localhost|pharmacontrol\\.vastagkoppany\\.workers\\.dev)";
+  "(?:(?:www\\.)?pharmacontrol\\.hu|pharmacontrol\\.hutoautok\\.hu|pharmacontrol\\.localhost)";
 const onPharma = [{ type: "host" as const, value: PHARMA_HOST }];
 
 /**
@@ -241,22 +235,9 @@ const nextConfig: NextConfig = {
   images: { qualities: [75, 90] },
   allowedDevOrigins: ["192.168.2.72", "eco.localhost", "hearse.localhost", "halottszallito.localhost", "pharmacontrol.localhost"],
   redirects: async () => [...(await ecoRedirects()), ...(await hearseRedirects()), ...(await pharmaRedirects())],
-  // The workers.dev addresses are previews; keep them out of search results
-  // so they never compete with hutoautok.hu / ehutoauto.hu.
-  headers: async () => [
-    {
-      source: "/:path*",
-      has: [{ type: "host", value: ".*\\.workers\\.dev" }],
-      headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
-    },
-  ],
   rewrites: async () => ({ beforeFiles: [...(await ecoRewrites()), ...(await hearseRewrites()), ...(await pharmaRewrites())], afterFiles: [], fallback: [] }),
   experimental: {
     globalNotFound: true,
-    // Enables React's <ViewTransition> during route navigation, so pages
-    // cross-dissolve instead of hard-swapping. Browsers without the View
-    // Transitions API simply render the swap instantly — no fallback needed.
-    viewTransition: true,
   },
 };
 
@@ -265,10 +246,9 @@ const nextConfig: NextConfig = {
 /**
  * Drop a logo into public/clients/ and it joins the client strip.
  *
- * The site runs on Cloudflare Workers, which cannot read the filesystem at
- * request time, so the folder is scanned here instead - on every build and
- * dev-server start, and on every change while `next dev` runs - into
- * app/lib/client-logos.json, which the strip imports.
+ * The folder is scanned on every build and dev-server start, and on every
+ * change while `next dev` runs, into app/lib/client-logos.json, which the
+ * strip imports.
  *
  * The file name is the client's display name: "SPAR.png" → "SPAR",
  * "magyar-posta.svg" → "Magyar posta". A leading number sets the order and is
@@ -323,10 +303,8 @@ function watchClientLogos() {
 }
 
 export default function config(phase: string): NextConfig {
-  writeClientManifest();
+  // The running server uses the manifest its build made; the image has no app/.
+  if (phase !== PHASE_PRODUCTION_SERVER) writeClientManifest();
   if (phase === PHASE_DEVELOPMENT_SERVER) watchClientLogos();
   return nextConfig;
 }
-
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-initOpenNextCloudflareForDev();

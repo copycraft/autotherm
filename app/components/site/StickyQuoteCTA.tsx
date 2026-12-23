@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion, useScroll } from "framer-motion";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePublicPathname } from "@/app/lib/use-public-pathname";
 import { useEffect, useState } from "react";
 import { EASE_CINEMATIC } from "@/app/components/motion/Reveal";
 
@@ -20,7 +20,7 @@ export default function StickyQuoteCTA({
 }) {
   const [show, setShow] = useState(false);
   const { scrollY } = useScroll();
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const onQuotePage = pathname === href;
 
   useEffect(() => {

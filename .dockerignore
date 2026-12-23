@@ -1,0 +1,12 @@
+node_modules
+.next
+.open-next
+.wrangler
+.git
+.claude
+Claude outputs
+i18n
+data
+redirects
+*.tsbuildinfo
+.env*

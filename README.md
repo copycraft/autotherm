@@ -29,8 +29,24 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-## Deploy on Vercel
+## Deployment (Threedify)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The sites run on Threedify (http://192.168.2.10:8000, home network or VPN only).
+Pushing to `main` redeploys them within about a minute; there is no deploy
+command, and `wrangler deploy` must not be used any more.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+One app (`docker-compose.yml`, port 3000) serves all four sites by hostname:
+
+| Hostname | Site |
+| --- | --- |
+| hutoautok.hu | main |
+| ehutoauto.hutoautok.hu | eco |
+| halottszallito.hutoautok.hu | hearse |
+| pharmacontrol.hutoautok.hu | Pharmacontrol |
+
+Variables are listed in `.env.example` and set in the app's Environment
+Variables tab. The database is `/data/autotherm.db` in the `data` volume.
+
+Run it the same way locally: `ADMIN_PASSWORD=test docker compose up --build`.
+`npm run import:d1 -- http://<app address>:3000` copies the old Cloudflare
+database over, once, before the domains move.

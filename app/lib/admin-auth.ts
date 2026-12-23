@@ -5,7 +5,9 @@ import { getSetting } from "./db";
 /**
  * Admin API authentication - HTTP Basic.
  * The password can be overridden via the `admin_password` settings key;
- * falls back to the ADMIN_PASSWORD env var, then the legacy default.
+ * falls back to the ADMIN_PASSWORD env var. With neither set, production
+ * refuses every login (a fresh server starts with an empty database); only
+ * local development accepts "admin".
  */
 export async function isAuthorized(request: NextRequest): Promise<boolean> {
   try {
@@ -18,7 +20,11 @@ export async function isAuthorized(request: NextRequest): Promise<boolean> {
     const pass = decoded.slice(separator + 1);
 
     const stored = await getSetting("admin_password");
-    const expected = stored || process.env.ADMIN_PASSWORD || "admin";
+    const expected =
+      stored ||
+      process.env.ADMIN_PASSWORD ||
+      (process.env.NODE_ENV === "production" ? "" : "admin");
+    if (!expected) return false;
     return user === "admin" && pass === expected;
   } catch {
     return false;

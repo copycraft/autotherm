@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePublicPathname } from "@/app/lib/use-public-pathname";
 import Header, { type LangEntry, type NavEntry } from "@/app/components/site/Header";
 import { LANGS, type Lang } from "@/app/lib/constants";
 import { HEARSE_CONTACT, HEARSE_PAGES, getHearseDict, hearsePath, parseHearsePath } from "@/app/lib/hearse";
@@ -19,7 +19,7 @@ export default function HearseHeader({
   // On the hearse domain the address bar shows the public paths ("/miert-mi",
   // "/en/why-us"), so the active item is a plain comparison and the flags
   // lead to the same page in the other language.
-  const pathname = usePathname() ?? "/";
+  const pathname = usePublicPathname();
   const current = parseHearsePath(pathname).page ?? "home";
   const dict = getHearseDict(lang);
 

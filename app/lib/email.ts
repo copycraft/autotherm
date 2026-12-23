@@ -2,8 +2,7 @@ import "server-only";
 import { getSettings } from "./db";
 
 /**
- * Transactional email via the Brevo HTTP API - pure fetch(), zero Node.js
- * native modules, fully Cloudflare Workers compatible.
+ * Transactional email via the Brevo HTTP API - pure fetch().
  *
  * Credentials are stored in the settings table (managed from /at-admin):
  *   brevo_api_key, email_from, email_to

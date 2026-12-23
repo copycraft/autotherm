@@ -1,6 +1,6 @@
 import { blogMetadata, renderBlogRoute } from "@/app/lib/blog-route";
 
-// Live D1 content: always rendered at request time.
+// Live database content: always rendered at request time.
 export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ lang: string }> };
