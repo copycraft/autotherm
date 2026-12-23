@@ -48,5 +48,3 @@ Variables are listed in `.env.example` and set in the app's Environment
 Variables tab. The database is `/data/autotherm.db` in the `data` volume.
 
 Run it the same way locally: `ADMIN_PASSWORD=test docker compose up --build`.
-`npm run import:d1 -- http://<app address>:3000` copies the old Cloudflare
-database over, once, before the domains move.
