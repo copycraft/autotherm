@@ -1,0 +1,17 @@
+{
+  "id": "/at-admin",
+  "name": "Autotherm Admin",
+  "short_name": "AT Admin",
+  "description": "Ajánlatkérések és értesítések",
+  "lang": "hu",
+  "start_url": "/at-admin",
+  "scope": "/at-admin",
+  "display": "standalone",
+  "background_color": "#050b18",
+  "theme_color": "#050b18",
+  "icons": [
+    { "src": "/at-admin-app/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/at-admin-app/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/at-admin-app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

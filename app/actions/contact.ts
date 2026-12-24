@@ -2,8 +2,7 @@
 
 import type { ContactFormState } from "@/app/lib/contact-state";
 import { recordLead } from "@/app/lib/leads";
-import { sendOrder } from "@/app/lib/orders-api";
-import { escapeHtml, sendNotificationEmail } from "@/app/lib/email";
+import { receiveEnquiry } from "@/app/lib/enquiries";
 
 /**
  * Contact / quotation Server Action.
@@ -43,44 +42,29 @@ export async function submitContact(
 
     const parts: string[] = [];
     if (message) parts.push(message);
-    if (vehicle) parts.push(`Vehicle: ${vehicle}`);
-    if (tempRange) parts.push(`Temperature range: ${tempRange}`);
-    if (configuration) parts.push(`Configuration:\n${configuration}`);
+    if (vehicle) parts.push(`Jármű: ${vehicle}`);
+    if (tempRange) parts.push(`Hőmérséklet: ${tempRange}`);
+    if (configuration) parts.push(`Konfiguráció:\n${configuration}`);
     // Traffic source, only present when the visitor accepted cookies.
     const attribution = asText(formData.get("attribution")).slice(0, 600);
     if (attribution) parts.push(`--\n${attribution}`);
     const fullMessage = parts.join("\n\n");
 
-    // Forward to the orders API first (best effort), notify second - neither failure is fatal
-    // for the other.
-    const saved = await sendOrder({
+    const formType = asText(formData.get("form_type"));
+    const received = await receiveEnquiry({
       name,
       email,
-      phone: phone || null,
+      phone,
       message: fullMessage,
-      page: page || null,
-      lang: lang || null,
+      page,
+      lang,
+      quotation: formType === "quotation",
     });
-
-    const mailed = await sendNotificationEmail({
-      subject: `Autotherm web enquiry - ${name}`,
-      replyTo: { email, name },
-      html: `
-        <h2>New enquiry from autotherm.hu</h2>
-        <p><strong>Name:</strong> ${escapeHtml(name)}</p>
-        <p><strong>Email:</strong> ${escapeHtml(email)}</p>
-        <p><strong>Phone:</strong> ${escapeHtml(phone || "-")}</p>
-        <p><strong>Page:</strong> ${escapeHtml(page || "-")} (${escapeHtml(lang || "-")})</p>
-        <p><strong>Message:</strong></p>
-        <p>${escapeHtml(fullMessage).replaceAll("\n", "<br/>")}</p>
-      `,
-    });
-
-    if (!saved && !mailed) return { status: "error" };
+    if (!received) return { status: "error" };
 
     await recordLead({
       attributionJson: asText(formData.get("attribution_json")),
-      formType: asText(formData.get("form_type")),
+      formType,
       lang,
     });
     return { status: "success" };

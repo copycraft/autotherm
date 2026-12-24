@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LeadRow } from "@/app/lib/db";
+import { adminFetch } from "./api";
 
 /**
  * Campaign tracking: (1) a link builder that tags ad URLs with UTM
@@ -42,11 +43,7 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-export default function CampaignsPanel({
-  authHeader,
-}: {
-  authHeader: () => Record<string, string>;
-}) {
+export default function CampaignsPanel() {
   /* ------------------------------ Link builder ----------------------------- */
   const [path, setPath] = useState(PAGES[1].path);
   const [channel, setChannel] = useState(0);
@@ -84,15 +81,13 @@ export default function CampaignsPanel({
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/admin/campaigns?days=${days}`, {
-        headers: authHeader(),
-      });
+      const res = await adminFetch(`campaigns?days=${days}`);
       const json = await res.json();
       setLeads(json.leads ?? []);
     } catch {
       setLeads([]);
     }
-  }, [days, authHeader]);
+  }, [days]);
 
   useEffect(() => {
     const id = setTimeout(() => void load(), 0);

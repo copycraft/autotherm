@@ -2,13 +2,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { BlogPost, Submission } from "@/app/lib/db";
+import { adminFetch, SIGNED_OUT_EVENT } from "./api";
 import CampaignsPanel from "./CampaignsPanel";
+import InboxPanel from "./InboxPanel";
+import { disablePush } from "./push-client";
+import PushCard from "./PushCard";
 
 /**
- * Admin dashboard - /at-admin (robots-disallowed).
- * Three panels: form submissions, multilingual blog editor, email settings.
- * Authenticates against the admin API via HTTP Basic; the password is kept
- * in sessionStorage for the session only.
+ * Admin - /at-admin (robots-disallowed), installable as an app.
+ * Inbox of enquiries with notifications, multilingual blog editor, campaign
+ * tracking and settings. Signing in sets a cookie that keeps the device
+ * signed in (see lib/admin-auth.ts).
  */
 
 const LANG_FIELDS = [
@@ -49,39 +53,41 @@ const EMPTY_DRAFT: PostDraft = {
 };
 
 const inputCls =
-  "w-full rounded-xl border border-ink-200 bg-white px-4 py-2.5 text-sm text-ink-900 focus:ring-2 focus:ring-brand-500 focus-visible:outline-none";
+  "w-full rounded-xl border border-ink-200 bg-white px-4 py-2.5 text-base text-ink-900 focus:ring-2 sm:text-sm focus:ring-brand-500 focus-visible:outline-none";
 
 export default function AdminPage() {
   const [password, setPassword] = useState("");
-  const [authed, setAuthed] = useState(false);
-  const [loginError, setLoginError] = useState(false);
+  /** null until the server has said whether this device is signed in. */
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  const [loginError, setLoginError] = useState("");
   const [tab, setTab] = useState<Tab>("submissions");
 
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[] | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
   const [settings, setSettingsState] = useState({ apiKey: "", from: "", to: "", stats: { foundedYear: 1992, customers: 3000, annualConversions: 280, employees: 33 } });
   const [notice, setNotice] = useState("");
 
-  const authHeader = useCallback((): Record<string, string> => {
-    const pass =
-      password || window.sessionStorage.getItem("at-admin-pass") || "";
-    return { Authorization: `Basic ${btoa(`admin:${pass}`)}` };
-  }, [password]);
+  const loadInbox = useCallback(async () => {
+    const res = await adminFetch("submissions").catch(() => null);
+    if (!res?.ok) return;
+    const list = ((await res.json()).submissions ?? []) as Submission[];
+    setSubmissions(list);
+    const open = list.filter((s) => s.handled_at === null).length;
+    navigator.setAppBadge?.(open).catch(() => {});
+  }, []);
 
   const loadAll = useCallback(async () => {
     try {
-      const headers = authHeader();
-      const [subsRes, postsRes, settingsRes] = await Promise.all([
-        fetch("/api/admin/submissions", { headers }),
-        fetch("/api/admin/blog", { headers }),
-        fetch("/api/admin/settings", { headers }),
+      const [, postsRes, settingsRes] = await Promise.all([
+        loadInbox(),
+        adminFetch("blog"),
+        adminFetch("settings"),
       ]);
-      if (!subsRes.ok) throw new Error("unauthorized");
-      const subs = await subsRes.json();
+      if (!postsRes.ok || !settingsRes.ok) return;
       const blog = await postsRes.json();
       const conf = await settingsRes.json();
-      setSubmissions(subs.submissions ?? []);
       setPosts(blog.posts ?? []);
       setSettingsState({
         apiKey: conf.apiKey ?? "",
@@ -89,21 +95,26 @@ export default function AdminPage() {
         to: conf.to ?? "",
         stats: conf.stats ?? { foundedYear: 1992, customers: 3000, annualConversions: 280, employees: 33 },
       });
-      return true;
     } catch {
-      return false;
+      setNotice("Nem sikerült betölteni az adatokat.");
     }
-  }, [authHeader]);
+  }, [loadInbox]);
 
   useEffect(() => {
-    const stored = window.sessionStorage.getItem("at-admin-pass");
-    if (stored) {
-      const id = setTimeout(() => {
-        setPassword(stored);
-        setAuthed(true);
-      }, 0);
-      return () => clearTimeout(id);
+    // Notifications and the sign-in cookie only work over https.
+    if (window.location.protocol === "http:" && window.location.hostname.endsWith(".hu")) {
+      window.location.protocol = "https:";
+      return;
     }
+    const signedOut = () => setAuthed(false);
+    window.addEventListener(SIGNED_OUT_EVENT, signedOut);
+    adminFetch("session")
+      .then((res) => {
+        setOpenId(Number(new URLSearchParams(window.location.search).get("enquiry")) || null);
+        setAuthed(res.ok);
+      })
+      .catch(signedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
   }, []);
 
   useEffect(() => {
@@ -113,21 +124,66 @@ export default function AdminPage() {
     }
   }, [authed, loadAll]);
 
+  // Keep the inbox fresh: on a push, when the app comes back to the front,
+  // and once a minute while it is on screen.
+  useEffect(() => {
+    if (!authed) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void loadInbox();
+    };
+    const onMessage = (e: MessageEvent<{ type?: string; id?: number | null }>) => {
+      const { type, id } = e.data ?? {};
+      void loadInbox().then(() => {
+        if (type !== "open") return;
+        setTab("submissions");
+        setOpenId(id ?? null);
+      });
+    };
+    const timer = setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    navigator.serviceWorker?.addEventListener("message", onMessage);
+    navigator.serviceWorker?.startMessages();
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      navigator.serviceWorker?.removeEventListener("message", onMessage);
+    };
+  }, [authed, loadInbox]);
+
+  function openEnquiry(id: number | null) {
+    setOpenId(id);
+    window.history.replaceState(null, "", id ? `/at-admin?enquiry=${id}` : "/at-admin");
+  }
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
-    window.sessionStorage.setItem("at-admin-pass", password);
-    const ok = await loadAll();
-    if (ok) {
+    const res = await adminFetch("session", "POST", { password }).catch(() => null);
+    if (res?.ok) {
+      setPassword("");
+      setLoginError("");
       setAuthed(true);
-      setLoginError(false);
     } else {
-      window.sessionStorage.removeItem("at-admin-pass");
-      setLoginError(true);
+      setLoginError(
+        res?.status === 401
+          ? "Hibás jelszó."
+          : res?.status === 429
+            ? "Túl sok próbálkozás. Várj 5 percet."
+            : res?.status === 503
+              ? "Még nincs jelszó beállítva: add meg az ADMIN_PASSWORD értékét a Threedifyban."
+              : "Nem sikerült belépni. Próbáld újra.",
+      );
     }
   }
 
+  async function signOut() {
+    await disablePush().catch(() => {});
+    await adminFetch("session", "DELETE").catch(() => {});
+    navigator.clearAppBadge?.().catch(() => {});
+    setSubmissions(null);
+    setAuthed(false);
+  }
+
   async function saveDraft() {
-    const headers = { ...authHeader(), "content-type": "application/json" };
     const payload = {
       hu_title: draft.hu_title,
       hu_content: draft.hu_content,
@@ -140,44 +196,33 @@ export default function AdminPage() {
       image: draft.image || null,
       published: draft.published ? 1 : 0,
     };
-    const res = draft.id
-      ? await fetch("/api/admin/blog", {
-          method: "PUT",
-          headers,
-          body: JSON.stringify({ id: draft.id, ...payload }),
-        })
-      : await fetch("/api/admin/blog", {
-          method: "POST",
-          headers,
-          body: JSON.stringify(payload),
-        });
-    setNotice(res.ok ? "Saved." : "Save failed.");
+    const res = await adminFetch(
+      "blog",
+      draft.id ? "PUT" : "POST",
+      draft.id ? { id: draft.id, ...payload } : payload,
+    ).catch(() => null);
+    if (!res?.ok) {
+      setNotice("A mentés nem sikerült.");
+      return;
+    }
+    setNotice("Elmentve.");
     setDraft(EMPTY_DRAFT);
     await loadAll();
   }
 
   async function removePost(id: number) {
-    await fetch("/api/admin/blog", {
-      method: "DELETE",
-      headers: { ...authHeader(), "content-type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
+    if (!window.confirm("Végleg törlöd ezt a bejegyzést?")) return;
+    const res = await adminFetch("blog", "DELETE", { id }).catch(() => null);
+    if (!res?.ok) setNotice("A törlés nem sikerült.");
     await loadAll();
   }
 
   async function saveSettings() {
-    const res = await fetch("/api/admin/settings", {
-      method: "POST",
-      headers: { ...authHeader(), "content-type": "application/json" },
-      body: JSON.stringify({
-        apiKey: settings.apiKey,
-        from: settings.from,
-        to: settings.to,
-        stats: settings.stats,
-      }),
-    });
-    setNotice(res.ok ? "Settings saved." : "Save failed.");
+    const res = await adminFetch("settings", "POST", settings).catch(() => null);
+    setNotice(res?.ok ? "Beállítások elmentve." : "A mentés nem sikerült.");
   }
+
+  if (authed === null) return <main className="min-h-screen bg-ink-950" aria-busy="true" />;
 
   if (!authed) {
     return (
@@ -190,11 +235,12 @@ export default function AdminPage() {
             Autotherm Admin
           </h1>
           <label htmlFor="admin-pass" className="mt-6 block text-xs font-bold text-ink-600 uppercase">
-            Password
+            Jelszó
           </label>
           <input
             id="admin-pass"
             type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className={`${inputCls} mt-2`}
@@ -202,14 +248,14 @@ export default function AdminPage() {
           />
           {loginError && (
             <p className="mt-3 text-sm font-semibold text-red-600" role="alert">
-              Invalid password.
+              {loginError}
             </p>
           )}
           <button
             type="submit"
             className="mt-6 w-full rounded-full bg-brand-600 px-6 py-3 text-sm font-bold text-white hover:bg-brand-500 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none"
           >
-            Sign in
+            Belépés
           </button>
         </form>
       </main>
@@ -218,31 +264,27 @@ export default function AdminPage() {
 
   return (
     <main className="min-h-screen bg-ink-50 pb-24">
-      <header className="bg-ink-950 px-6 py-5">
+      <header className="bg-ink-950 px-4 py-4 sm:px-6 sm:py-5">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <h1 className="text-lg font-extrabold text-white">Autotherm Admin</h1>
           <button
             type="button"
-            onClick={() => {
-              window.sessionStorage.removeItem("at-admin-pass");
-              setAuthed(false);
-              setPassword("");
-            }}
+            onClick={() => void signOut()}
             className="rounded-full px-4 py-2 text-sm font-semibold text-ink-300 ring-1 ring-white/15 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-frost-400 focus-visible:outline-none"
           >
-            Sign out
+            Kilépés
           </button>
         </div>
       </header>
 
-      <div className="mx-auto mt-8 max-w-6xl px-6">
-        <div className="flex gap-2" role="tablist" aria-label="Admin sections">
+      <div className="mx-auto mt-5 max-w-6xl px-4 sm:mt-8 sm:px-6">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Az admin részei">
           {(
             [
-              ["submissions", `Submissions (${submissions.length})`],
+              ["submissions", `Megkeresések (${submissions?.filter((s) => s.handled_at === null).length ?? 0})`],
               ["blog", `Blog (${posts.length})`],
-              ["campaigns", "Campaigns"],
-              ["settings", "Settings"],
+              ["campaigns", "Kampányok"],
+              ["settings", "Beállítások"],
             ] as [Tab, string][]
           ).map(([id, label]) => (
             <button
@@ -251,7 +293,7 @@ export default function AdminPage() {
               role="tab"
               aria-selected={tab === id}
               onClick={() => setTab(id)}
-              className={`rounded-full px-5 py-2.5 text-sm font-bold transition-colors focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${
+              className={`rounded-full px-4 py-2.5 text-sm font-bold transition-colors focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${
                 tab === id
                   ? "bg-brand-600 text-white"
                   : "bg-white text-ink-600 ring-1 ring-ink-200 hover:bg-ink-100"
@@ -269,41 +311,24 @@ export default function AdminPage() {
         )}
 
         {tab === "submissions" && (
-          <div className="mt-6 flex flex-col gap-3">
-            {submissions.length === 0 && (
-              <p className="rounded-2xl bg-white p-8 text-center text-sm text-ink-500 ring-1 ring-ink-200">
-                No submissions yet.
-              </p>
-            )}
-            {submissions.map((s) => (
-              <article key={s.id} className="rounded-2xl bg-white p-5 ring-1 ring-ink-200">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="font-bold text-ink-900">
-                    {s.name}{" "}
-                    <a href={`mailto:${s.email}`} className="font-semibold text-brand-600">
-                      {s.email}
-                    </a>
-                    {s.phone && <span className="ml-2 text-sm text-ink-500">{s.phone}</span>}
-                  </p>
-                  <p className="text-xs text-ink-400">
-                    #{s.id} · {s.created_at} · {s.page ?? "-"} ({s.lang ?? "-"})
-                  </p>
-                </div>
-                <p className="mt-3 text-sm leading-relaxed whitespace-pre-wrap text-ink-700">
-                  {s.message}
-                </p>
-              </article>
-            ))}
+          <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[2fr_1fr]">
+            <InboxPanel
+              submissions={submissions}
+              openId={openId}
+              onOpen={openEnquiry}
+              onChange={loadInbox}
+            />
+            <PushCard />
           </div>
         )}
 
-        {tab === "campaigns" && <CampaignsPanel authHeader={authHeader} />}
+        {tab === "campaigns" && <CampaignsPanel />}
 
         {tab === "blog" && (
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
             <section className="rounded-2xl bg-white p-6 ring-1 ring-ink-200">
               <h2 className="text-base font-extrabold text-ink-900">
-                {draft.id ? `Edit post #${draft.id}` : "New post"}
+                {draft.id ? `Bejegyzés szerkesztése (#${draft.id})` : "Új bejegyzés"}
               </h2>
               <div className="mt-4 flex flex-col gap-4">
                 {LANG_FIELDS.map((l) => (
@@ -311,7 +336,7 @@ export default function AdminPage() {
                     <p className="mb-1.5 text-xs font-bold text-ink-500 uppercase">{l.label}</p>
                     <input
                       type="text"
-                      placeholder={`${l.label} title`}
+                      placeholder={`Cím (${l.label})`}
                       value={draft[`${l.code}_title`]}
                       onChange={(e) =>
                         setDraft((d) => ({ ...d, [`${l.code}_title`]: e.target.value }))
@@ -319,7 +344,7 @@ export default function AdminPage() {
                       className={inputCls}
                     />
                     <textarea
-                      placeholder={`${l.label} content (Markdown)`}
+                      placeholder={`Szöveg, Markdown (${l.label})`}
                       rows={4}
                       value={draft[`${l.code}_content`]}
                       onChange={(e) =>
@@ -331,7 +356,7 @@ export default function AdminPage() {
                 ))}
                 <input
                   type="text"
-                  placeholder="Image URL (optional)"
+                  placeholder="Kép címe (nem kötelező)"
                   value={draft.image}
                   onChange={(e) => setDraft((d) => ({ ...d, image: e.target.value }))}
                   className={inputCls}
@@ -343,7 +368,7 @@ export default function AdminPage() {
                     onChange={(e) => setDraft((d) => ({ ...d, published: e.target.checked }))}
                     className="h-4 w-4 accent-brand-600"
                   />
-                  Published
+                  Közzétéve
                 </label>
                 <div className="flex gap-3">
                   <button
@@ -351,7 +376,7 @@ export default function AdminPage() {
                     onClick={() => void saveDraft()}
                     className="rounded-full bg-brand-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-brand-500 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none"
                   >
-                    {draft.id ? "Update" : "Create"}
+                    {draft.id ? "Mentés" : "Létrehozás"}
                   </button>
                   {draft.id && (
                     <button
@@ -359,7 +384,7 @@ export default function AdminPage() {
                       onClick={() => setDraft(EMPTY_DRAFT)}
                       className="rounded-full px-6 py-2.5 text-sm font-semibold text-ink-600 ring-1 ring-ink-200 hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none"
                     >
-                      Cancel
+                      Mégse
                     </button>
                   )}
                 </div>
@@ -372,10 +397,10 @@ export default function AdminPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="font-bold text-ink-900">
-                        #{p.id} {p.hu_title || p.en_title || "(untitled)"}
+                        #{p.id} {p.hu_title || p.en_title || "(cím nélkül)"}
                       </p>
                       <p className="mt-1 text-xs text-ink-400">
-                        {p.published ? "Published" : "Draft"} · {p.updated_at}
+                        {p.published ? "Közzétéve" : "Piszkozat"} · {p.updated_at}
                       </p>
                     </div>
                     <div className="flex shrink-0 gap-2">
@@ -398,14 +423,14 @@ export default function AdminPage() {
                         }
                         className="rounded-full px-4 py-1.5 text-xs font-bold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none"
                       >
-                        Edit
+                        Szerkesztés
                       </button>
                       <button
                         type="button"
                         onClick={() => void removePost(p.id)}
                         className="rounded-full px-4 py-1.5 text-xs font-bold text-red-700 ring-1 ring-red-200 hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:outline-none"
                       >
-                        Delete
+                        Törlés
                       </button>
                     </div>
                   </div>
@@ -417,11 +442,11 @@ export default function AdminPage() {
 
         {tab === "settings" && (
           <section className="mt-6 max-w-lg rounded-2xl bg-white p-6 ring-1 ring-ink-200">
-            <h2 className="text-base font-extrabold text-ink-900">Email (Brevo)</h2>
+            <h2 className="text-base font-extrabold text-ink-900">E-mail (Brevo, nem kötelező)</h2>
             <div className="mt-4 flex flex-col gap-4">
               <div>
                 <label htmlFor="set-key" className="mb-1.5 block text-xs font-bold text-ink-500 uppercase">
-                  Brevo API key
+                  Brevo API-kulcs
                 </label>
                 <input
                   id="set-key"
@@ -433,7 +458,7 @@ export default function AdminPage() {
               </div>
               <div>
                 <label htmlFor="set-from" className="mb-1.5 block text-xs font-bold text-ink-500 uppercase">
-                  From address
+                  Feladó címe
                 </label>
                 <input
                   id="set-from"
@@ -445,7 +470,7 @@ export default function AdminPage() {
               </div>
               <div>
                 <label htmlFor="set-to" className="mb-1.5 block text-xs font-bold text-ink-500 uppercase">
-                  To address
+                  Címzett címe
                 </label>
                 <input
                   id="set-to"
@@ -457,11 +482,11 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <h2 className="mt-8 text-base font-extrabold text-ink-900">Site Stats</h2>
+            <h2 className="mt-8 text-base font-extrabold text-ink-900">Számok a weboldalon</h2>
             <div className="mt-4 flex flex-col gap-4">
               <div>
                 <label htmlFor="stat-founded" className="mb-1.5 block text-xs font-bold text-ink-500 uppercase">
-                  Founded year
+                  Alapítás éve
                 </label>
                 <input
                   id="stat-founded"
@@ -473,7 +498,7 @@ export default function AdminPage() {
               </div>
               <div>
                 <label htmlFor="stat-customers" className="mb-1.5 block text-xs font-bold text-ink-500 uppercase">
-                  Satisfied customers
+                  Elégedett ügyfelek
                 </label>
                 <input
                   id="stat-customers"
@@ -485,7 +510,7 @@ export default function AdminPage() {
               </div>
               <div>
                 <label htmlFor="stat-conversions" className="mb-1.5 block text-xs font-bold text-ink-500 uppercase">
-                  Annual conversions
+                  Éves átalakítások
                 </label>
                 <input
                   id="stat-conversions"
@@ -497,7 +522,7 @@ export default function AdminPage() {
               </div>
               <div>
                 <label htmlFor="stat-employees" className="mb-1.5 block text-xs font-bold text-ink-500 uppercase">
-                  Employees
+                  Munkatársak
                 </label>
                 <input
                   id="stat-employees"
@@ -512,7 +537,7 @@ export default function AdminPage() {
                 onClick={() => void saveSettings()}
                 className="self-start rounded-full bg-brand-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-brand-500 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none"
               >
-                Save settings
+                Beállítások mentése
               </button>
             </div>
           </section>

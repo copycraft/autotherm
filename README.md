@@ -44,6 +44,15 @@ One app (`docker-compose.yml`, port 3000) serves all four sites by hostname:
 | halottszallito.hutoautok.hu | hearse |
 | pharmacontrol.hutoautok.hu | Pharmacontrol |
 
+### Admin app
+
+`https://hutoautok.hu/at-admin` (password: `ADMIN_PASSWORD`) can be installed on a
+phone or computer. Every enquiry from the four sites is saved there first, then
+announced with a push notification on each device that turned them on. On an
+iPhone, add it to the home screen before turning them on. The push keys are
+created by the server and stored in the database. Enquiries are deleted 1 year
+after they were marked as handled (or arrived), as the privacy page says.
+
 Variables are listed in `.env.example` and set in the app's Environment
 Variables tab. The database is `/data/autotherm.db` in the `data` volume.
 

@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { sendOrder } from "@/app/lib/orders-api";
-import { escapeHtml, sendNotificationEmail } from "@/app/lib/email";
+import { receiveEnquiry } from "@/app/lib/enquiries";
 
 /**
  * POST /api/contact - JSON contact endpoint.
@@ -9,18 +8,12 @@ import { escapeHtml, sendNotificationEmail } from "@/app/lib/email";
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as {
-      name?: string;
-      email?: string;
-      phone?: string;
-      message?: string;
-      page?: string;
-      lang?: string;
-    };
+    const body = (await request.json()) as Record<string, unknown>;
+    const text = (key: string) => (typeof body[key] === "string" ? body[key].trim() : "");
 
-    const name = (body.name ?? "").trim();
-    const email = (body.email ?? "").trim();
-    const message = (body.message ?? "").trim();
+    const name = text("name");
+    const email = text("email");
+    const message = text("message");
     if (!name || !email || !message) {
       return NextResponse.json(
         { success: false, message: "name, email and message are required" },
@@ -28,41 +21,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const saved = await sendOrder({
+    const received = await receiveEnquiry({
       name,
       email,
-      phone: body.phone?.trim() || null,
+      phone: text("phone"),
       message,
-      page: body.page?.trim() || null,
-      lang: body.lang?.trim() || null,
+      page: text("page"),
+      lang: text("lang"),
     });
-
-    const mailed = await sendNotificationEmail({
-      subject: `Autotherm web enquiry - ${name}`,
-      replyTo: { email, name },
-      html: `
-        <h2>New enquiry from autotherm.hu</h2>
-        <p><strong>Name:</strong> ${escapeHtml(name)}</p>
-        <p><strong>Email:</strong> ${escapeHtml(email)}</p>
-        <p><strong>Phone:</strong> ${escapeHtml(body.phone ?? "-")}</p>
-        <p><strong>Page:</strong> ${escapeHtml(body.page ?? "-")} (${escapeHtml(body.lang ?? "-")})</p>
-        <p><strong>Message:</strong></p>
-        <p>${escapeHtml(message).replaceAll("\n", "<br/>")}</p>
-      `,
-    });
-
-    if (!saved && !mailed) {
-      return NextResponse.json(
-        { success: false, message: "delivery failed" },
-        { status: 500 },
-      );
+    if (!received) {
+      return NextResponse.json({ success: false, message: "delivery failed" }, { status: 500 });
     }
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("[api/contact] failed:", err);
-    return NextResponse.json(
-      { success: false, message: "invalid request" },
-      { status: 400 },
-    );
+    return NextResponse.json({ success: false, message: "invalid request" }, { status: 400 });
   }
 }
