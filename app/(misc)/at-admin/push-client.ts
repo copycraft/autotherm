@@ -54,7 +54,7 @@ function deviceName(): string {
 }
 
 export function registerWorker(): Promise<ServiceWorkerRegistration> {
-  return navigator.serviceWorker.register("/at-admin-sw.js", {
+  return navigator.serviceWorker.register("/at-admin-worker.js", {
     scope: "/at-admin",
     updateViaCache: "none",
   });

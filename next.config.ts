@@ -236,6 +236,11 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["192.168.2.72", "eco.localhost", "hearse.localhost", "halottszallito.localhost", "pharmacontrol.localhost"],
   redirects: async () => [...(await ecoRedirects()), ...(await hearseRedirects()), ...(await pharmaRedirects())],
   rewrites: async () => ({ beforeFiles: [...(await ecoRewrites()), ...(await hearseRewrites()), ...(await pharmaRewrites())], afterFiles: [], fallback: [] }),
+  // Cloudflare caches .js files at the edge; an old admin service worker (or a
+  // 404 from before a deploy) must never get stuck there.
+  headers: async () => [
+    { source: "/at-admin-worker.js", headers: [{ key: "Cache-Control", value: "no-store" }] },
+  ],
   experimental: {
     globalNotFound: true,
   },
